@@ -1,5 +1,6 @@
 import os 
 import copy
+import glob
 import numpy as np
 import torch
 from torch import optim
@@ -9,6 +10,44 @@ from torch_geometric.loader import DataLoader as pygeo_dataloader
 from model.pygeo_dataset import PultreeDataset, get_pultree_dataloader
 import torch_geometric.transforms as T_geometric
 import nibabel as nib
+
+def resolve_checkpoint_path(path):
+    """
+    Resolve checkpoint path - handles both file and directory paths.
+    If path is a directory, search for .pkl or .pt files within it.
+    Returns the actual file path or None if not found.
+    """
+    if not os.path.exists(path):
+        return None
+
+    if os.path.isfile(path):
+        return path
+
+    if os.path.isdir(path):
+        # Search for common model file extensions
+        for ext in ['*.pkl', '*.pt', '*.pth']:
+            files = glob.glob(os.path.join(path, ext))
+            if files:
+                # Return the first match (or could be sorted by modification time)
+                return files[0]
+
+    return None
+
+
+def get_save_path(path, default_filename='model.pkl'):
+    """
+    Get valid save path - if path is a directory, append default filename.
+    Ensures parent directory exists.
+    """
+    if os.path.isdir(path):
+        path = os.path.join(path, default_filename)
+
+    # Ensure parent directory exists
+    parent_dir = os.path.dirname(path)
+    if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
+
+    return path
 
 def graph_encoder_train_step(batch, model, optimizer, criterion, is_train=True, device = None,epoch=0,use_pointnet=False,compose=False):
     #print(batch)
@@ -108,7 +147,7 @@ def encoder_networks_pretrain(specs, ds_specs, model, device = None, target = 'p
     save_encoder = (specs_current["Save_Model"]==1)
 
 
-    encoder_save_path = os.path.join(base_dir, ds_specs["Model_Save_Path"], specs_current["checkpoint_filename"]) 
+    encoder_save_path = os.path.join(base_dir, ds_specs["Model_Save_Path"], specs_current["checkpoint_filename"])
     encoder_pred_head_path = os.path.join(base_dir, ds_specs["Model_Save_Path"], specs_current["prediction_head_checkpoint_filename"]) 
 
     epoches = specs_current["Num_Epoches"]
@@ -128,18 +167,38 @@ def encoder_networks_pretrain(specs, ds_specs, model, device = None, target = 'p
     val_loader = get_pultree_dataloader(validation_dir, batch_size, transform = transform)
     test_loader = get_pultree_dataloader(test_dir, 1, shuffle = False, transform = aug.minmax_norm_g)
     
-    if point_or_graph: 
+    if point_or_graph:
         model.initial_point_pretrain_mode()
         if load_encoder:
-            print('loading pretrain point encoder:',encoder_save_path)
-            model.point_encoder.load_state_dict(torch.load(encoder_save_path))
-            model.pt_cls_head.load_state_dict(torch.load(encoder_pred_head_path))
-    else: 
+            # Resolve checkpoint paths (handles both file and directory paths)
+            encoder_file = resolve_checkpoint_path(encoder_save_path)
+            head_file = resolve_checkpoint_path(encoder_pred_head_path)
+            
+            if encoder_file is None:
+                raise FileNotFoundError(f"Point encoder checkpoint not found at: {encoder_save_path}")
+            if head_file is None:
+                raise FileNotFoundError(f"Point encoder head checkpoint not found at: {encoder_pred_head_path}")
+            
+            print('loading pretrain point encoder:', encoder_file)
+            model.point_encoder.load_state_dict(torch.load(encoder_file))
+            print('loading pretrain point encoder head:', head_file)
+            model.pt_cls_head.load_state_dict(torch.load(head_file))
+    else:
         model.initial_graph_pretrain_mode()
         if load_encoder:
-            print('loading pretrain graph encoder:',encoder_save_path)
-            model.graph_encoder.load_state_dict(torch.load(encoder_save_path))
-            model.node_cls_head.load_state_dict(torch.load(encoder_pred_head_path))
+            # Resolve checkpoint paths (handles both file and directory paths)
+            encoder_file = resolve_checkpoint_path(encoder_save_path)
+            head_file = resolve_checkpoint_path(encoder_pred_head_path)
+            
+            if encoder_file is None:
+                raise FileNotFoundError(f"Graph encoder checkpoint not found at: {encoder_save_path}")
+            if head_file is None:
+                raise FileNotFoundError(f"Graph encoder head checkpoint not found at: {encoder_pred_head_path}")
+            
+            print('loading pretrain graph encoder:', encoder_file)
+            model.graph_encoder.load_state_dict(torch.load(encoder_file))
+            print('loading pretrain graph encoder head:', head_file)
+            model.node_cls_head.load_state_dict(torch.load(head_file))
 
     optimizer = optim.Adam(model.parameters(), lr=learning_rate)
     criterion = torch.nn.CrossEntropyLoss()
@@ -161,13 +220,17 @@ def encoder_networks_pretrain(specs, ds_specs, model, device = None, target = 'p
                 best_val_dice = val_dice
                 test_model = copy.deepcopy(model).to('cpu')
                 if save_encoder:
-                    print('saving encoder:', encoder_save_path)
+                    # Resolve save paths (handles directory paths)
+                    save_encoder_file = get_save_path(encoder_save_path, 'point_encoder_model.pkl' if point_or_graph else 'graph_encoder_model.pkl')
+                    save_head_file = get_save_path(encoder_pred_head_path, 'point_encoder_head.pkl' if point_or_graph else 'graph_encoder_head.pkl')
+                    print('saving encoder:', save_encoder_file)
+                    print('saving encoder head:', save_head_file)
                     if point_or_graph:
-                        torch.save(test_model.point_encoder.state_dict(), encoder_save_path)
-                        torch.save(test_model.pt_cls_head.state_dict(), encoder_pred_head_path)
+                        torch.save(test_model.point_encoder.state_dict(), save_encoder_file)
+                        torch.save(test_model.pt_cls_head.state_dict(), save_head_file)
                     else:
-                        torch.save(test_model.graph_encoder.state_dict(), encoder_save_path)
-                        torch.save(test_model.node_cls_head.state_dict(), encoder_pred_head_path)
+                        torch.save(test_model.graph_encoder.state_dict(), save_encoder_file)
+                        torch.save(test_model.node_cls_head.state_dict(), save_head_file)
         if i%lr_decay_epoch==0 and i!=0: optimizer = reset_lr(optimizer,lr_ratio = lr_decay_ratio)
 
     if test_model==None:
@@ -176,13 +239,16 @@ def encoder_networks_pretrain(specs, ds_specs, model, device = None, target = 'p
                                         criterion, is_train = False, device = device, point_or_graph = point_or_graph)
     print(f'Final test loss: {test_loss:.3f}', f'Final acc_nodes: {test_acc_node:.3f}', f'Final dice_nodes: {test_dice:.3f}')
     if save_encoder:
-        print('saving encoder model to ', encoder_save_path)
+        # Resolve save paths (handles directory paths)
+        save_encoder_file = get_save_path(encoder_save_path, 'point_encoder_model.pkl' if point_or_graph else 'graph_encoder_model.pkl')
+        save_head_file = get_save_path(encoder_pred_head_path, 'point_encoder_head.pkl' if point_or_graph else 'graph_encoder_head.pkl')
+        print('saving encoder model to', save_encoder_file)
         if point_or_graph:
-            torch.save(test_model.point_encoder.state_dict(), encoder_save_path)
-            torch.save(test_model.pt_cls_head.state_dict(), encoder_pred_head_path)
+            torch.save(test_model.point_encoder.state_dict(), save_encoder_file)
+            torch.save(test_model.pt_cls_head.state_dict(), save_head_file)
         else:
-            torch.save(test_model.graph_encoder.state_dict(), encoder_save_path)
-            torch.save(test_model.node_cls_head.state_dict(), encoder_pred_head_path)
+            torch.save(test_model.graph_encoder.state_dict(), save_encoder_file)
+            torch.save(test_model.node_cls_head.state_dict(), save_head_file)
 
 
 
