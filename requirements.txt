@@ -1,0 +1,26 @@
+# Python dependencies for pulmonary-tree-labeling
+# Install with: pip install -r requirements.txt
+
+# Deep Learning
+torch>=1.13.0
+torchvision>=0.14.0
+torchaudio>=0.13.0
+torch-geometric==2.6.1
+
+# Medical Imaging
+monai==1.4.0
+nibabel==5.3.2
+
+# Data Processing
+numpy>=1.26.0
+pillow>=10.0.0
+openpyxl==3.1.5
+
+# Utilities
+tqdm>=4.66.0
+networkx>=3.0
+psutil>=6.0.0
+requests>=2.32.0
+
+# Optional: GPU acceleration (requires CUDA)
+# cupy-cuda12x==13.3.0

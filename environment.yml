@@ -1,0 +1,25 @@
+name: pulmonary-tree-labeling
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.9
+  - pip
+  - pytorch=1.13.0
+  - torchvision=0.14.0
+  - torchaudio=0.13.0
+  - pytorch-cuda=11.7
+  - numpy
+  - pillow
+  - requests
+  - tqdm
+  - networkx
+  - psutil
+  - pip:
+    - torch-geometric==2.6.1
+    - monai==1.4.0
+    - nibabel==5.3.2
+    - openpyxl==3.1.5
+    - cupy-cuda12x==13.3.0
